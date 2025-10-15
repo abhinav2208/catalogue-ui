@@ -17,7 +17,7 @@
     <div id="app" class="max-w-6xl mx-auto bg-white shadow-xl rounded-2xl p-6 md:p-10">
 
         <h1 class="text-3xl font-extrabold text-indigo-700 mb-6 border-b pb-2">Catalogue Data Extractor</h1>
-        <p class="text-gray-600 mb-8">Upload a PDF. Each page is displayed as a large preview for visual confirmation, allowing you to quickly enter the **Order Qty** before exporting the data to a CSV file.</p>
+        <p class="text-gray-600 mb-8">Upload a PDF. Each page is displayed as a large preview for visual confirmation, allowing you to quickly enter the **Order Qty** (I, K, Y) before exporting the data.</p>
 
         <!-- File Upload Section -->
         <div id="file-upload-section" class="mb-8">
@@ -36,15 +36,25 @@
             <!-- Catalogue Items will be injected here -->
         </div>
 
-        <!-- Submit Button -->
-        <div class="mt-10 pt-6 border-t" id="submit-section" style="display: none;">
+        <!-- Submit Button Section -->
+        <div class="mt-10 pt-6 border-t flex flex-col sm:flex-row justify-center space-y-3 sm:space-y-0 sm:space-x-4" id="submit-section" style="display: none;">
+            <!-- Updated CSV Button -->
             <button id="downloadCsvBtn"
                     class="w-full sm:w-auto px-6 py-3 bg-green-600 text-white font-semibold rounded-xl shadow-lg hover:bg-green-700 transition duration-150 ease-in-out transform hover:scale-[1.01] focus:outline-none focus:ring-4 focus:ring-green-300">
-                Download CSV (Extracted Text + Inputs)
+                Submit Order and Download for Excel sheet
+            </button>
+            <!-- New PDF Button -->
+            <button id="downloadPdfBtn"
+                    class="w-full sm:w-auto px-6 py-3 bg-indigo-600 text-white font-semibold rounded-xl shadow-lg hover:bg-indigo-700 transition duration-150 ease-in-out transform hover:scale-[1.01] focus:outline-none focus:ring-4 focus:ring-indigo-300">
+                Download order as PDF
             </button>
         </div>
 
     </div>
+
+    <!-- Include Libraries for PDF Generation from HTML -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
     <script type="module">
         // Set the worker source for PDF.js
@@ -55,7 +65,10 @@
         const catalogueEl = document.getElementById('catalogue');
         const loadingEl = document.getElementById('loading');
         const downloadCsvBtn = document.getElementById('downloadCsvBtn');
+        const downloadPdfBtn = document.getElementById('downloadPdfBtn'); // New button element
         const submitSectionEl = document.getElementById('submit-section');
+        const fileUploadSectionEl = document.getElementById('file-upload-section'); // For hiding during PDF capture
+        const appContainerEl = document.getElementById('app'); // Main container for PDF capture
 
         // Global array to store catalogue data
         let catalogueItems = [];
@@ -123,7 +136,8 @@
                         id: `item-${i}`,
                         extractedText: text,
                         pageImageBase64: pageImageBase64, // Base64 data URL of the page image
-                        userInput: '' // Will hold the value from the input field
+                        // Store three separate input values
+                        userInput: { I: '', K: '', Y: '' } 
                     });
                 }
             }
@@ -158,7 +172,6 @@
 
 
                 const itemDiv = document.createElement('div');
-                // Removed side-by-side flex classes for stacking
                 itemDiv.className = 'flex flex-col border border-gray-200 rounded-xl shadow-lg overflow-hidden bg-white';
                 
                 itemDiv.innerHTML = `
@@ -167,35 +180,45 @@
                         ${imageContent}
                     </div>
                     
-                    <!-- Input Section (FULL width, smaller area, centered input) -->
+                    <!-- Input Section (FULL width, centered input area) -->
                     <div class="w-full p-4 bg-gray-50">
                         
                         <!-- Input Field container (limit width for smaller input area) -->
-                        <div class="max-w-sm mx-auto">
+                        <div class="max-w-xl mx-auto">
                             <!-- Label -->
-                            <label for="${item.id}" class="block text-lg font-semibold text-indigo-700 mb-2 text-center">Order Qty</label>
+                            <p class="block text-lg font-semibold text-indigo-700 mb-3 text-center">Order Quantity</p>
                             
-                            <!-- Input -->
-                            <input type="text" id="${item.id}" placeholder="Enter quantity" 
-                                class="w-full px-4 py-2 text-base border border-indigo-400 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 transition duration-150 text-center"
-                                data-index="${index}"
-                                value="${item.userInput || ''}"
-                                oninput="updateItemInput(this)">
+                            <!-- Inputs for I, K, Y -->
+                            <div class="flex space-x-4 justify-center">
+                                ${['I', 'K', 'Y'].map(type => `
+                                    <div class="flex flex-col items-center w-1/3">
+                                        <label for="${item.id}-${type}" class="block text-sm font-medium text-gray-700 mb-1">${type}</label>
+                                        <input type="text" id="${item.id}-${type}" placeholder="${type} Qty" 
+                                            class="w-full px-3 py-2 text-base border border-indigo-400 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 transition duration-150 text-center"
+                                            data-index="${index}"
+                                            data-type="${type}"
+                                            value="${item.userInput[type] || ''}"
+                                            oninput="updateItemInput(this)">
+                                    </div>
+                                `).join('')}
+                            </div>
                         </div>
                     </div>
                 `;
                 catalogueEl.appendChild(itemDiv);
             });
 
-            // Make the submit button visible
-            submitSectionEl.style.display = 'block';
+            // Make the submit button section visible
+            submitSectionEl.style.display = 'flex';
         }
 
         // Expose function to global scope for oninput attribute
         window.updateItemInput = function(inputElement) {
             const index = parseInt(inputElement.getAttribute('data-index'));
-            if (!isNaN(index) && catalogueItems[index]) {
-                catalogueItems[index].userInput = inputElement.value;
+            const type = inputElement.getAttribute('data-type'); 
+            
+            if (!isNaN(index) && catalogueItems[index] && type) {
+                catalogueItems[index].userInput[type] = inputElement.value;
             }
         };
 
@@ -208,16 +231,21 @@
                 return;
             }
 
-            // Define CSV header
-            // Note: The Extracted Text is still exported even though it's not explicitly displayed in the UI.
-            let csv = "Extracted Text (Item Description),Order Qty (User Input)\n";
+            // Define CSV header - I, K, Y as separate columns
+            let csv = "Extracted Text (Item Description),Order Qty I,Order Qty K,Order Qty Y\n";
 
             // Add data rows
             catalogueItems.forEach(item => {
                 // Escape quotes and wrap values in quotes to handle commas/newlines within text
                 const extracted = `"${item.extractedText.replace(/"/g, '""').replace(/\n/g, ' ')}"`;
-                const input = `"${item.userInput.replace(/"/g, '""')}"`;
-                csv += `${extracted},${input}\n`;
+                
+                // Get specific inputs
+                const inputI = `"${item.userInput.I.replace(/"/g, '""')}"`;
+                const inputK = `"${item.userInput.K.replace(/"/g, '""')}"`;
+                const inputY = `"${item.userInput.Y.replace(/"/g, '""')}"`;
+
+                // Concatenate all columns
+                csv += `${extracted},${inputI},${inputK},${inputY}\n`;
             });
 
             // Create a Blob and trigger download
@@ -231,6 +259,72 @@
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
         }
+        
+        /**
+         * Generates a PDF from the current visible catalogue content using html2canvas and jsPDF.
+         */
+        function downloadPDF() {
+            if (catalogueItems.length === 0) {
+                console.warn("No items to include in PDF. Please upload a PDF file first.");
+                return;
+            }
+
+            // Target the main container
+            const input = appContainerEl;
+
+            // --- 1. Preparation: Temporarily hide non-essential elements for a clean screenshot ---
+            fileUploadSectionEl.style.display = 'none';
+            submitSectionEl.style.display = 'none';
+
+            // Use window.html2canvas as the libraries are loaded globally
+            window.html2canvas(input, {
+                scale: 2, // Use higher resolution for better quality
+                scrollY: -window.scrollY, // Capture content from the top of the document
+                allowTaint: true,
+                useCORS: true,
+                logging: false
+            }).then(canvas => {
+                
+                // --- 2. Generate PDF ---
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF('p', 'mm', 'a4');
+                const imgData = canvas.toDataURL('image/jpeg', 1.0); // Use JPEG for smaller file size
+                
+                // PDF dimensions (A4 size: 210mm x 297mm)
+                const pdfWidth = pdf.internal.pageSize.getWidth();
+                const pdfHeight = pdf.internal.pageSize.getHeight();
+                
+                // Calculate image dimensions while maintaining aspect ratio
+                const imgWidth = pdfWidth - 20; // 10mm margin on each side
+                const imgHeight = (canvas.height * imgWidth) / canvas.width;
+
+                let heightLeft = imgHeight;
+                let position = 10; // Initial vertical position (10mm margin top)
+                
+                // Add first page
+                pdf.addImage(imgData, 'JPEG', 10, position, imgWidth, imgHeight);
+                heightLeft -= (pdfHeight - position);
+
+                // Add subsequent pages if content overflows (scrolling)
+                while (heightLeft > 0) {
+                    position = heightLeft - imgHeight;
+                    pdf.addPage();
+                    pdf.addImage(imgData, 'JPEG', 10, position, imgWidth, imgHeight);
+                    heightLeft -= pdfHeight;
+                }
+                
+                // --- 3. Finalization ---
+                pdf.save('order_catalogue_export.pdf');
+
+            }).catch(err => {
+                console.error("PDF generation failed:", err);
+            }).finally(() => {
+                // --- 4. Cleanup: Restore the visibility of all hidden elements ---
+                fileUploadSectionEl.style.display = 'block';
+                submitSectionEl.style.display = 'flex';
+            });
+        }
+
 
         // --- Event Listeners ---
 
@@ -260,6 +354,7 @@
         });
 
         downloadCsvBtn.addEventListener('click', downloadCSV);
+        downloadPdfBtn.addEventListener('click', downloadPDF); // New PDF listener
 
     </script>
 </body>
