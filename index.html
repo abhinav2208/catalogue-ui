@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF Catalogue Data Extractor</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- We need the PDF.js library to handle the parsing -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.3.136/pdf.min.mjs" type="module"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen p-4 sm:p-8">
+
+    <div id="app" class="max-w-6xl mx-auto bg-white shadow-xl rounded-2xl p-6 md:p-10">
+
+        <h1 class="text-3xl font-extrabold text-indigo-700 mb-6 border-b pb-2">Catalogue Data Extractor</h1>
+        <p class="text-gray-600 mb-8">Upload a PDF. Each page is displayed as a large preview for visual confirmation, allowing you to quickly enter the **Order Qty** before exporting the data to a CSV file.</p>
+
+        <!-- File Upload Section -->
+        <div id="file-upload-section" class="mb-8">
+            <label for="pdfFile" class="block text-sm font-medium text-gray-700 mb-2">Upload PDF Document</label>
+            <input type="file" id="pdfFile" accept=".pdf"
+                   class="block w-full text-sm text-gray-900 border border-gray-300 rounded-lg cursor-pointer bg-gray-50 p-2.5 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-white hover:file:bg-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+        </div>
+
+        <!-- Catalogue Display Area -->
+        <div id="loading" class="hidden text-center p-8">
+            <div class="animate-spin inline-block w-8 h-8 border-4 border-t-indigo-500 border-indigo-200 rounded-full"></div>
+            <p class="mt-4 text-indigo-700 font-medium">Parsing PDF and building catalogue...</p>
+        </div>
+
+        <div id="catalogue" class="space-y-6">
+            <!-- Catalogue Items will be injected here -->
+        </div>
+
+        <!-- Submit Button -->
+        <div class="mt-10 pt-6 border-t" id="submit-section" style="display: none;">
+            <button id="downloadCsvBtn"
+                    class="w-full sm:w-auto px-6 py-3 bg-green-600 text-white font-semibold rounded-xl shadow-lg hover:bg-green-700 transition duration-150 ease-in-out transform hover:scale-[1.01] focus:outline-none focus:ring-4 focus:ring-green-300">
+                Download CSV (Extracted Text + Inputs)
+            </button>
+        </div>
+
+    </div>
+
+    <script type="module">
+        // Set the worker source for PDF.js
+        const { getDocument, GlobalWorkerOptions } = await import('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.3.136/pdf.min.mjs');
+        GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.3.136/pdf.worker.min.mjs';
+
+        const pdfFileEl = document.getElementById('pdfFile');
+        const catalogueEl = document.getElementById('catalogue');
+        const loadingEl = document.getElementById('loading');
+        const downloadCsvBtn = document.getElementById('downloadCsvBtn');
+        const submitSectionEl = document.getElementById('submit-section');
+
+        // Global array to store catalogue data
+        let catalogueItems = [];
+
+        /**
+         * Renders a PDF page onto a canvas and returns the result as a base64 data URL.
+         * @param {object} page PDFPageProxy object from PDF.js
+         * @returns {Promise<string>} Base64 data URL of the page image.
+         */
+        function renderPageToImage(page) {
+            return new Promise(async (resolve) => {
+                try {
+                    // Increased scale (2.0) for a sharper, larger preview image
+                    const viewport = page.getViewport({ scale: 2.0 });
+                    
+                    // Create a temporary, off-screen canvas element
+                    const canvas = document.createElement('canvas');
+                    const context = canvas.getContext('2d');
+                    canvas.height = viewport.height;
+                    canvas.width = viewport.width;
+
+                    // Render the page contents into the canvas
+                    const renderContext = {
+                        canvasContext: context,
+                        viewport: viewport
+                    };
+                    
+                    await page.render(renderContext).promise;
+
+                    // Convert canvas content to base64 image data (PNG format)
+                    const imageData = canvas.toDataURL('image/png');
+                    resolve(imageData);
+                } catch (e) {
+                    console.error("Error rendering page to image:", e);
+                    // Return an empty string on failure
+                    resolve(''); 
+                }
+            });
+        }
+
+        /**
+         * Parses the uploaded PDF file to extract all text content and renders each page as an image.
+         * Each page is treated as one catalogue item.
+         * @param {ArrayBuffer} data The raw PDF data.
+         */
+        async function extractTextAndItems(data) {
+            catalogueItems = [];
+            const pdfDocument = await getDocument({ data }).promise;
+            const numPages = pdfDocument.numPages;
+
+            for (let i = 1; i <= numPages; i++) {
+                const page = await pdfDocument.getPage(i);
+                
+                // 1. Extract Text (This text will be included in the CSV, but not explicitly shown in the UI)
+                const textContent = await page.getTextContent();
+                // Concatenate text items into a single block for the page/item, normalizing spaces
+                const text = textContent.items.map(item => item.str).join(' ').replace(/\s{2,}/g, ' ').trim();
+                
+                // 2. Render Page to Image
+                const pageImageBase64 = await renderPageToImage(page);
+
+                // Only create an item if there is content (text or image)
+                if (text.length > 0 || pageImageBase64.length > 0) {
+                    catalogueItems.push({
+                        id: `item-${i}`,
+                        extractedText: text,
+                        pageImageBase64: pageImageBase64, // Base64 data URL of the page image
+                        userInput: '' // Will hold the value from the input field
+                    });
+                }
+            }
+            renderCatalogue();
+        }
+
+        /**
+         * Renders the extracted data into the catalogue UI.
+         */
+        function renderCatalogue() {
+            catalogueEl.innerHTML = ''; // Clear previous catalogue
+
+            if (catalogueItems.length === 0) {
+                catalogueEl.innerHTML = '<p class="text-red-500 p-4 border border-red-200 bg-red-50 rounded-lg">Could not extract any meaningful content from the PDF.</p>';
+                submitSectionEl.style.display = 'none';
+                return;
+            }
+
+            catalogueItems.forEach((item, index) => {
+                // Set max height for the image preview
+                const imageContainerClass = 'max-h-[30rem] w-full';
+
+                // Determine content for the image/preview section
+                const imageContent = item.pageImageBase64 
+                    ? `<img src="${item.pageImageBase64}" alt="PDF Page Preview ${index + 1}" class="w-full h-auto object-contain shadow-md max-h-full">`
+                    : `<div class="text-center text-gray-500 p-8 border border-dashed border-gray-400 rounded-lg w-full h-full flex flex-col items-center justify-center min-h-[100px]">
+                           <svg class="h-8 w-8 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-2-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                           </svg>
+                           <p class="text-sm mt-2 font-medium">Visual Unavailable</p>
+                       </div>`;
+
+
+                const itemDiv = document.createElement('div');
+                // Removed side-by-side flex classes for stacking
+                itemDiv.className = 'flex flex-col border border-gray-200 rounded-xl shadow-lg overflow-hidden bg-white';
+                
+                itemDiv.innerHTML = `
+                    <!-- Image/Preview Section (FULL width) -->
+                    <div class="w-full flex items-center justify-center p-4 bg-gray-100 border-b border-gray-200 ${imageContainerClass} overflow-hidden">
+                        ${imageContent}
+                    </div>
+                    
+                    <!-- Input Section (FULL width, smaller area, centered input) -->
+                    <div class="w-full p-4 bg-gray-50">
+                        
+                        <!-- Input Field container (limit width for smaller input area) -->
+                        <div class="max-w-sm mx-auto">
+                            <!-- Label -->
+                            <label for="${item.id}" class="block text-lg font-semibold text-indigo-700 mb-2 text-center">Order Qty</label>
+                            
+                            <!-- Input -->
+                            <input type="text" id="${item.id}" placeholder="Enter quantity" 
+                                class="w-full px-4 py-2 text-base border border-indigo-400 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 transition duration-150 text-center"
+                                data-index="${index}"
+                                value="${item.userInput || ''}"
+                                oninput="updateItemInput(this)">
+                        </div>
+                    </div>
+                `;
+                catalogueEl.appendChild(itemDiv);
+            });
+
+            // Make the submit button visible
+            submitSectionEl.style.display = 'block';
+        }
+
+        // Expose function to global scope for oninput attribute
+        window.updateItemInput = function(inputElement) {
+            const index = parseInt(inputElement.getAttribute('data-index'));
+            if (!isNaN(index) && catalogueItems[index]) {
+                catalogueItems[index].userInput = inputElement.value;
+            }
+        };
+
+        /**
+         * Converts the catalogue data into a CSV string and triggers download.
+         */
+        function downloadCSV() {
+            if (catalogueItems.length === 0) {
+                console.error("No data to download.");
+                return;
+            }
+
+            // Define CSV header
+            // Note: The Extracted Text is still exported even though it's not explicitly displayed in the UI.
+            let csv = "Extracted Text (Item Description),Order Qty (User Input)\n";
+
+            // Add data rows
+            catalogueItems.forEach(item => {
+                // Escape quotes and wrap values in quotes to handle commas/newlines within text
+                const extracted = `"${item.extractedText.replace(/"/g, '""').replace(/\n/g, ' ')}"`;
+                const input = `"${item.userInput.replace(/"/g, '""')}"`;
+                csv += `${extracted},${input}\n`;
+            });
+
+            // Create a Blob and trigger download
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'catalogue_data_export.csv';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        // --- Event Listeners ---
+
+        pdfFileEl.addEventListener('change', async (event) => {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            // Show loading spinner
+            loadingEl.style.display = 'block';
+            catalogueEl.innerHTML = '';
+            submitSectionEl.style.display = 'none';
+
+            try {
+                // Read the file as an ArrayBuffer
+                const arrayBuffer = await file.arrayBuffer();
+
+                // Process the PDF
+                await extractTextAndItems(arrayBuffer);
+
+            } catch (error) {
+                console.error("Error processing PDF:", error);
+                catalogueEl.innerHTML = `<p class="text-red-500 p-4 border border-red-200 bg-red-50 rounded-lg">An error occurred while parsing the PDF: ${error.message}</p>`;
+            } finally {
+                // Hide loading spinner
+                loadingEl.style.display = 'none';
+            }
+        });
+
+        downloadCsvBtn.addEventListener('click', downloadCSV);
+
+    </script>
+</body>
+</html>
